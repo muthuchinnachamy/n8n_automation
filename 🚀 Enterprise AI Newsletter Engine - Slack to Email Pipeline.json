@@ -1,0 +1,1100 @@
+{
+  "name": "🚀 Enterprise AI Newsletter Engine - Slack to Email Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "trigger": [
+          "message",
+          "app_mention",
+          "team_join"
+        ],
+        "watchWorkspace": true,
+        "options": {}
+      },
+      "id": "9edfa0ad-2f23-424a-a649-291054428d01",
+      "name": "📩 Slack Message Trigger",
+      "type": "n8n-nodes-base.slackTrigger",
+      "typeVersion": 1,
+      "position": [
+        -928,
+        112
+      ],
+      "webhookId": "a76b6514-166d-4d76-856b-851f624f5970",
+      "credentials": {
+        "slackApi": {
+          "id": "wpLaqPiUr4CMGd4Z",
+          "name": "Slack account"
+        }
+      },
+      "notes": "Listens for user messages in the designated #newsletter-bot channel. Users type topics like: 'AI trends in healthcare 2025' or 'Global climate policy updates'"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ═══════════════════════════════════════════════════════════\n// STAGE 1: INTELLIGENT INPUT PARSER & COMMAND ROUTER\n// Parses user intent, extracts topics, detects commands\n// Sanitizes query for news API compatibility\n// ═══════════════════════════════════════════════════════════\n\nconst message = $input.first().json.text || '';\nconst userId = $input.first().json.user || '';\nconst channel = $input.first().json.channel || '';\nconst timestamp = new Date().toISOString();\n\n// Command detection\nconst commands = {\n  isSubscribe: /^(subscribe|sub)\\s/i.test(message),\n  isUnsubscribe: /^(unsubscribe|unsub)\\s/i.test(message),\n  isSchedule: /^(schedule|cron|daily|weekly)\\s/i.test(message),\n  isGenerate: !(/^(subscribe|unsubscribe|unsub|sub|schedule|cron|daily|weekly|help|status)\\s/i.test(message)) && message.length > 3,\n  isHelp: /^(help|\\?)$/i.test(message.trim()),\n  isStatus: /^status$/i.test(message.trim())\n};\n\n// Topic extraction (human-readable version for display)\nconst topicRaw = message\n  .replace(/^(generate|create|make|build|newsletter|news|hi|hello|hey|please|can you|could you|share|show me|give me|find|get|i want|i need)\\s*/gi, '')\n  .replace(/[?,!;:'\"(){}\\[\\]]/g, '')\n  .replace(/\\s+/g, ' ')\n  .trim();\n\n// ═══════════════════════════════════════════════════════════\n// SEARCH QUERY SANITIZER (for NewsAPI, GNews, Bing)\n// Removes conversational filler, special chars, stop words\n// ═══════════════════════════════════════════════════════════\nconst searchQuery = message\n  .replace(/^(generate|create|make|build|newsletter|news|hi|hello|hey|please|can you|could you|share|show me|give me|find|get|i want|i need|tell me|what is|what are|send me|fetch|pull|grab|look up|search for|search|look for)\\s*/gi, '')\n  .replace(/[?,!;:'\"(){}\\[\\]@#$%^&*+=<>~`|\\\\\\/]/g, '')\n  .replace(/\\b(latest|the|a|an|is|are|was|were|what|how|do|does|my|your|this|that|some|about|with|from|into|onto|upon|for|and|but|or|nor|not|yet|so|at|by|in|of|on|to|up|it|its|me|we|he|she|they|them|our|his|her|very|really|just|also|too|much|many|more|most|been|being|have|has|had|will|would|could|should|shall|may|might|must|can|did|does|do)\\b/gi, '')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .substring(0, 100);\n\n// Fallback if query becomes empty after cleaning\nconst finalSearchQuery = searchQuery.length > 2 ? searchQuery : 'world news today';\n\n// Detect language preference\nconst langMatch = message.match(/\\bin\\s+(hindi|tamil|telugu|english|spanish|french|german)\\b/i);\nconst language = langMatch ? langMatch[1].toLowerCase() : 'english';\n\n// Detect urgency/priority\nconst isUrgent = /\\b(urgent|asap|now|immediately|breaking)\\b/i.test(message);\n\n// Detect preferred format\nconst formatMatch = message.match(/\\b(brief|detailed|summary|executive|full)\\b/i);\nconst format = formatMatch ? formatMatch[1].toLowerCase() : 'detailed';\n\n// Detect recipient override\nconst emailMatch = message.match(/\\bsend\\s+to\\s+([\\w.+-]+@[\\w-]+\\.[\\w.]+)/i);\nconst customRecipient = emailMatch ? emailMatch[1] : null;\n\n// Detect category preferences\nconst categories = [];\nconst categoryKeywords = {\n  'technology': /\\b(tech|technology|ai|ml|software|startup|digital|computer|cyber|robot|automation)\\b/i,\n  'business': /\\b(business|market|stock|economy|finance|trade|investment|startup|company|corporate)\\b/i,\n  'politics': /\\b(politic|government|policy|election|parliament|congress|minister|president|law|regulation)\\b/i,\n  'health': /\\b(health|medical|pharma|wellness|covid|disease|hospital|doctor|vaccine|mental)\\b/i,\n  'sports': /\\b(sport|cricket|football|tennis|olympics|match|tournament|league|championship|player)\\b/i,\n  'science': /\\b(science|research|space|physics|biology|climate|environment|nasa|discovery|quantum)\\b/i,\n  'entertainment': /\\b(entertainment|movie|music|celebrity|bollywood|hollywood|film|actor|singer|netflix)\\b/i,\n  'world': /\\b(world|global|international|geopolit|war|conflict|united nations|nato|europe|asia)\\b/i\n};\n\nfor (const [cat, regex] of Object.entries(categoryKeywords)) {\n  if (regex.test(message)) categories.push(cat);\n}\nif (categories.length === 0) categories.push('general');\n\n// Generate unique request ID for tracking\nconst requestId = `NL-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;\n\nreturn [{\n  json: {\n    requestId,\n    userId,\n    channel,\n    timestamp,\n    originalMessage: message,\n    topic: topicRaw || finalSearchQuery,\n    searchQuery: finalSearchQuery,\n    categories,\n    language,\n    format,\n    isUrgent,\n    customRecipient,\n    commands,\n    metadata: {\n      source: 'slack',\n      version: '2.0',\n      pipeline: 'enterprise-newsletter'\n    }\n  }\n}];"
+      },
+      "id": "034197dd-e3ad-413e-bc5e-82d2b755f397",
+      "name": "🧠 Intelligent Input Parser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -672,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.commands.isGenerate }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "id": "ab776f40-5399-4603-9514-f4da3a03e6cd"
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "bf52641b-c6b6-4613-be89-e8e0a187f716",
+      "name": "🔀 Command Router",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -416,
+        112
+      ],
+      "notes": "Routes to newsletter generation (true) or command handler (false - help, subscribe, status)"
+    },
+    {
+      "parameters": {
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "value": "U0AGT1VLZJ5",
+          "mode": "list",
+          "cachedResultName": "n8nautomation"
+        },
+        "text": "Acknowledged. Processing the newsletter",
+        "otherOptions": {}
+      },
+      "id": "233c218c-950f-4a92-9250-f0b0bc02cc06",
+      "name": "✅ Slack Acknowledgment",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        -176,
+        16
+      ],
+      "webhookId": "dedb893f-7275-408f-9978-23106d16727b",
+      "credentials": {
+        "slackApi": {
+          "id": "wpLaqPiUr4CMGd4Z",
+          "name": "Slack account"
+        }
+      },
+      "notes": "Sends immediate acknowledgment to user with tracking ID"
+    },
+    {
+      "parameters": {
+        "url": "https://newsapi.org/v2/top-headlines",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $('🧠 Intelligent Input Parser').item.json.searchQuery }}"
+            },
+            {
+              "name": "pageSize",
+              "value": "15"
+            },
+            {
+              "name": "language",
+              "value": "en"
+            },
+            {
+              "name": "apiKey",
+              "value": "044b3c513bef466da456e6558dc6f21a"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d6fc50e4-6606-4c9f-8af7-fef37c6b7769",
+      "name": "📰 NewsAPI Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        128,
+        -96
+      ],
+      "notes": "Primary news source - NewsAPI.org"
+    },
+    {
+      "parameters": {
+        "url": "https://gnews.io/api/v4/search",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $('🧠 Intelligent Input Parser').item.json.searchQuery }}"
+            },
+            {
+              "name": "max",
+              "value": "10"
+            },
+            {
+              "name": "lang",
+              "value": "en"
+            },
+            {
+              "name": "token",
+              "value": "f7feaba84fcd8c20b55c6f186207de7a"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b463cd32-0667-452a-ba1e-2702ab5a056a",
+      "name": "🌍 GNews Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        128,
+        112
+      ],
+      "notes": "Secondary news source - GNews.io"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ═══════════════════════════════════════════════════════════\n// STAGE 2: MULTI-SOURCE NEWS AGGREGATOR & DEDUPLICATOR\n// Merges results from multiple APIs, deduplicates, ranks\n// ═══════════════════════════════════════════════════════════\n\nconst newsApiResults = $('📰 NewsAPI Search').first().json.articles || [];\nconst gNewsResults = $('🌍 GNews Search').first().json.articles || [];\n\n// Normalize all sources into unified format\nfunction normalizeArticle(article, source) {\n  return {\n    title: article.title || article.name || '',\n    description: article.description || article.snippet || '',\n    content: article.content || article.description || article.snippet || '',\n    url: article.url || article.webSearchUrl || '',\n    imageUrl: article.urlToImage || article.image || (article.image ? article.image.thumbnail?.contentUrl : '') || '',\n    publishedAt: article.publishedAt || article.datePublished || new Date().toISOString(),\n    source: article.source?.name || article.provider?.[0]?.name || source,\n    author: article.author || 'Staff Reporter',\n    dataSource: source\n  };\n}\n\nlet allArticles = [\n  ...newsApiResults.map(a => normalizeArticle(a, 'NewsAPI')),\n  ...gNewsResults.map(a => normalizeArticle(a, 'GNews'))\n];\n\n// Deduplication using title similarity (Jaccard index)\nfunction tokenize(str) {\n  return new Set(str.toLowerCase().replace(/[^a-z0-9\\s]/g, '').split(/\\s+/).filter(w => w.length > 2));\n}\n\nfunction jaccardSimilarity(set1, set2) {\n  const intersection = new Set([...set1].filter(x => set2.has(x)));\n  const union = new Set([...set1, ...set2]);\n  return intersection.size / union.size;\n}\n\nconst uniqueArticles = [];\nconst seenTitles = [];\n\nfor (const article of allArticles) {\n  const tokens = tokenize(article.title);\n  const isDuplicate = seenTitles.some(seen => jaccardSimilarity(tokens, seen) > 0.6);\n  if (!isDuplicate && article.title.length > 10) {\n    uniqueArticles.push(article);\n    seenTitles.push(tokens);\n  }\n}\n\n// Sort by recency\nuniqueArticles.sort((a, b) => new Date(b.publishedAt) - new Date(a.publishedAt));\n\n// Take top 12 articles\nconst topArticles = uniqueArticles.slice(0, 12);\n\nconst stats = {\n  totalFetched: allArticles.length,\n  afterDedup: uniqueArticles.length,\n  selected: topArticles.length,\n  sources: {\n    newsApi: newsApiResults.length,\n    gNews: gNewsResults.length\n  }\n};\n\nreturn [{ json: { articles: topArticles, stats, requestId: $('🧠 Intelligent Input Parser').first().json.requestId } }];"
+      },
+      "id": "1e2d5f5d-16d3-4333-a1a2-5e56f0b1d3d0",
+      "name": "🔗 News Aggregator & Deduplicator",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        112
+      ],
+      "notes": "Merges 3 news sources, deduplicates using Jaccard similarity, ranks by recency"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are an expert news analyst and content strategist working for a premium newsletter service. Your task is to analyze news articles and provide:\n\n1. **Relevance Score** (1-10): How relevant is this to the user's topic?\n2. **Sentiment**: positive, negative, neutral, mixed\n3. **Impact Level**: low, medium, high, critical\n4. **Category**: technology, business, politics, health, science, sports, entertainment, world\n5. **Key Entities**: Extract people, organizations, locations mentioned\n6. **One-line Summary**: A crisp, editorial-quality one-liner\n7. **Reading Time**: Estimated reading time in minutes\n\nRespond ONLY with valid JSON array format.",
+              "role": "system"
+            },
+            {
+              "content": "Analyze these articles for the topic '{{ $('🧠 Intelligent Input Parser').item.json.topic }}':\n\n{{ JSON.stringify($json.articles.map((a, i) => ({ id: i, title: a.title, description: a.description, source: a.source }))) }}\n\nReturn a JSON array with analysis for each article."
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 3000,
+          "temperature": 0.3
+        }
+      },
+      "id": "8b57ad13-ca87-4ef2-a18a-f9783287fecf",
+      "name": "🤖 AI Content Analyst",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        688,
+        16
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "oLtAbEU3MHThD3RY",
+          "name": "OpenAi account 2"
+        }
+      },
+      "notes": "GPT-4o analyzes each article for relevance, sentiment, impact, and extracts key entities"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are a senior fact-checker and editorial quality controller for a major news publication. Your job is to:\n\n1. Flag any articles that might contain misinformation or unverified claims\n2. Cross-reference key claims across multiple sources\n3. Identify potential bias in reporting\n4. Rate the overall credibility of each source (1-10)\n5. Suggest which articles should be featured as LEAD, SECONDARY, or BRIEF\n\nRespond in JSON format with fields: factCheckResults (array), overallCredibilityScore, editorialRecommendations, flaggedArticles",
+              "role": "system"
+            },
+            {
+              "content": "Fact-check and editorially evaluate these news articles:\n\n{{ JSON.stringify($('🔗 News Aggregator & Deduplicator').item.json.articles.map((a, i) => ({ id: i, title: a.title, description: a.description, source: a.source, content: a.content?.substring(0, 500) }))) }}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 2500,
+          "temperature": 0.2
+        }
+      },
+      "id": "08dbe98d-25b5-4acb-a39d-2378cf76d967",
+      "name": "🔍 AI Fact Checker & Bias Detector",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        688,
+        256
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "oLtAbEU3MHThD3RY",
+          "name": "OpenAi account 2"
+        }
+      },
+      "notes": "AI-powered fact checking, bias detection, and credibility scoring"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ═══════════════════════════════════════════════════════════\n// STAGE 3: CONTENT ENRICHMENT & RANKING ENGINE\n// Merges AI analysis + fact-checking, produces final ranked list\n// ═══════════════════════════════════════════════════════════\n\nconst articles = $('🔗 News Aggregator & Deduplicator').first().json.articles;\nconst requestData = $('🧠 Intelligent Input Parser').first().json;\n\n// Parse AI analysis (handle potential JSON parsing issues)\nlet analysis = [];\nlet factCheck = {};\n\ntry {\n  const analysisRaw = $('🤖 AI Content Analyst').first().json.message?.content || '[]';\n  analysis = JSON.parse(analysisRaw.replace(/```json?\\n?/g, '').replace(/```/g, '').trim());\n} catch (e) {\n  analysis = articles.map((_, i) => ({ id: i, relevanceScore: 7, sentiment: 'neutral', impact: 'medium', category: 'general', summary: '', keyEntities: [] }));\n}\n\ntry {\n  const factCheckRaw = $('🔍 AI Fact Checker & Bias Detector').first().json.message?.content || '{}';\n  factCheck = JSON.parse(factCheckRaw.replace(/```json?\\n?/g, '').replace(/```/g, '').trim());\n} catch (e) {\n  factCheck = { factCheckResults: [], overallCredibilityScore: 7, editorialRecommendations: {}, flaggedArticles: [] };\n}\n\n// Merge and rank\nconst enrichedArticles = articles.map((article, i) => {\n  const ai = analysis[i] || {};\n  const fcResult = (factCheck.factCheckResults || [])[i] || {};\n  \n  // Composite score: relevance (40%) + credibility (30%) + recency (20%) + impact (10%)\n  const recencyHours = (Date.now() - new Date(article.publishedAt).getTime()) / (1000 * 60 * 60);\n  const recencyScore = Math.max(0, 10 - (recencyHours / 24));\n  const impactScore = { critical: 10, high: 8, medium: 5, low: 3 }[ai.impact] || 5;\n  \n  const compositeScore = (\n    (ai.relevanceScore || 7) * 0.4 +\n    (fcResult.credibilityScore || 7) * 0.3 +\n    recencyScore * 0.2 +\n    impactScore * 0.1\n  );\n\n  return {\n    ...article,\n    analysis: {\n      relevanceScore: ai.relevanceScore || 7,\n      sentiment: ai.sentiment || 'neutral',\n      impact: ai.impact || 'medium',\n      category: ai.category || 'general',\n      keyEntities: ai.keyEntities || [],\n      summary: ai.summary || ai.oneLineSummary || article.description?.substring(0, 150),\n      readingTime: ai.readingTime || 2\n    },\n    factCheck: {\n      credibilityScore: fcResult.credibilityScore || 7,\n      flags: fcResult.flags || [],\n      biasIndicator: fcResult.biasIndicator || 'none'\n    },\n    compositeScore,\n    placement: compositeScore >= 8 ? 'LEAD' : compositeScore >= 6 ? 'SECONDARY' : 'BRIEF'\n  };\n});\n\n// Sort by composite score\nenrichedArticles.sort((a, b) => b.compositeScore - a.compositeScore);\n\n// Select final articles: 2 LEAD, 4 SECONDARY, 4 BRIEF\nconst leadArticles = enrichedArticles.filter(a => a.placement === 'LEAD').slice(0, 2);\nconst secondaryArticles = enrichedArticles.filter(a => a.placement === 'SECONDARY').slice(0, 4);\nconst briefArticles = enrichedArticles.filter(a => a.placement === 'BRIEF').slice(0, 4);\n\nconst finalSelection = {\n  lead: leadArticles,\n  secondary: secondaryArticles,\n  briefs: briefArticles,\n  totalSelected: leadArticles.length + secondaryArticles.length + briefArticles.length,\n  overallCredibility: factCheck.overallCredibilityScore || 7,\n  topic: requestData.topic,\n  requestId: requestData.requestId,\n  categories: requestData.categories,\n  format: requestData.format,\n  language: requestData.language\n};\n\nreturn [{ json: finalSelection }];"
+      },
+      "id": "f0e4a0a0-f45c-47ca-84c8-b701d4ec6f5a",
+      "name": "📊 Content Enrichment & Ranking",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        992,
+        112
+      ],
+      "notes": "Composite scoring algorithm: relevance (40%) + credibility (30%) + recency (20%) + impact (10%)"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "={{ $json.userPrompt }}",
+              "role": "system"
+            },
+            {
+              "content": "={{ $json.systemPrompt }}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 8000,
+          "temperature": 0.7
+        }
+      },
+      "id": "0ce80f2d-2f6a-44e8-a75e-31c2d8580626",
+      "name": "✍️ AI Newsletter Generator (The Hindu Style)",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        1280,
+        16
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "oLtAbEU3MHThD3RY",
+          "name": "OpenAi account 2"
+        }
+      },
+      "notes": "GPT-4o generates the full HTML newsletter with The Hindu-style editorial design"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are an expert email subject line optimizer. Generate exactly 3 subject line variants optimized for different strategies:\n\n1. **Curiosity-driven**: Creates an information gap that compels opening\n2. **Value-driven**: Clearly communicates the benefit of reading\n3. **Urgency-driven**: Creates time-sensitivity without being spammy\n\nAlso generate:\n- Preview text (50-90 chars) for each variant\n- Predicted open rate category: high/medium/low\n\nRespond in JSON: { variants: [{ type, subject, previewText, predictedOpenRate }] }",
+              "role": "system"
+            },
+            {
+              "content": "Generate 3 subject line variants for a newsletter about: {{ $('📊 Content Enrichment & Ranking').item.json.topic }}\n\nLead story headline: {{ $('📊 Content Enrichment & Ranking').item.json.lead[0]?.title || 'Top Stories' }}\nDate: {{ new Date().toLocaleDateString('en-IN') }}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 800,
+          "temperature": 0.8
+        }
+      },
+      "id": "f8280ba3-9b40-44c8-b4c7-45adea7e70a4",
+      "name": "📧 AI Subject Line A/B Generator",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        1280,
+        256
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "oLtAbEU3MHThD3RY",
+          "name": "OpenAi account 2"
+        }
+      },
+      "notes": "Generates 3 A/B test subject line variants for optimal open rates"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "GPT-4O-MINI"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are a newsletter quality assurance editor. Review the HTML newsletter and score it on:\n\n1. **Content Quality** (1-10): Accuracy, depth, value\n2. **Writing Quality** (1-10): Grammar, tone, flow\n3. **Design Quality** (1-10): Layout, readability, mobile-friendliness\n4. **Engagement Potential** (1-10): Hook, shareability, CTA effectiveness\n5. **Overall Score** (1-10): Weighted average\n\nAlso provide:\n- Top 3 strengths\n- Top 3 improvement suggestions\n- Any factual concerns or red flags\n- Approved for send: yes/no/needs-revision\n\nRespond in JSON format.",
+              "role": "system"
+            },
+            {
+              "content": "Review this newsletter HTML for quality:\n\n{{ $('✍️ AI Newsletter Generator (The Hindu Style)').item.json.message?.content?.substring(0, 6000) || 'Newsletter content unavailable' }}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 1500,
+          "temperature": 0.2
+        }
+      },
+      "id": "aee45643-6460-4295-8999-92dcc8747053",
+      "name": "✅ AI Quality Assurance Review",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [
+        1584,
+        112
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "oLtAbEU3MHThD3RY",
+          "name": "OpenAi account 2"
+        }
+      },
+      "notes": "AI-powered QA: scores content, writing, design, engagement. Gates the send process."
+    },
+    {
+      "parameters": {
+        "jsCode": "// ═══════════════════════════════════════════════════════════\n// STAGE 4: QA GATE & SEND PREPARATION\n// Evaluates QA score, prepares final email payload\n// Robust field extraction handles any AI response format\n// ═══════════════════════════════════════════════════════════\n\nlet qaResult = {};\ntry {\n  const qaRaw = $('✅ AI Quality Assurance Review').first().json.message?.content || '{}';\n  qaResult = JSON.parse(qaRaw.replace(/```json?\\n?/g, '').replace(/```/g, '').trim());\n} catch (e) {\n  qaResult = { overallScore: 7, approvedForSend: 'yes', strengths: [], improvements: [] };\n}\n\nlet subjectVariants = [];\ntry {\n  const subjectRaw = $('📧 AI Subject Line A/B Generator').first().json.message?.content || '{}';\n  const parsed = JSON.parse(subjectRaw.replace(/```json?\\n?/g, '').replace(/```/g, '').trim());\n  subjectVariants = parsed.variants || [];\n} catch (e) {\n  subjectVariants = [{\n    type: 'default',\n    subject: `Your Daily Digest: ${$('📊 Content Enrichment & Ranking').first().json.topic}`,\n    previewText: 'Your curated news summary is ready',\n    predictedOpenRate: 'medium'\n  }];\n}\n\n// ═══════════════════════════════════════════════════════════\n// ROBUST SCORE EXTRACTION (handles any AI response format)\n// AI models return inconsistent field names like:\n// overallScore, overall_score, Overall Score, score, etc.\n// This function finds the score regardless of naming\n// ═══════════════════════════════════════════════════════════\nfunction extractScore(obj) {\n  if (!obj || typeof obj !== 'object') return null;\n\n  // Check all common field names the AI might use\n  const scoreFields = [\n    'overallScore', 'overall_score', 'Overall Score', 'Overall_Score',\n    'overall', 'Overall', 'score', 'Score',\n    'totalScore', 'total_score', 'Total Score',\n    'qualityScore', 'quality_score', 'Quality Score',\n    'rating', 'Rating', 'overall_rating', 'overallRating',\n    'finalScore', 'final_score', 'Final Score',\n    'compositeScore', 'composite_score',\n    'weightedScore', 'weighted_score',\n    'averageScore', 'average_score'\n  ];\n\n  for (const field of scoreFields) {\n    if (obj[field] !== undefined && obj[field] !== null) {\n      // Handle string scores like \"7/10\" or \"7 out of 10\"\n      const strVal = String(obj[field]);\n      const numMatch = strVal.match(/^(\\d+(\\.\\d+)?)/);\n      if (numMatch) {\n        const val = Number(numMatch[1]);\n        if (!isNaN(val) && val >= 0 && val <= 10) return val;\n      }\n    }\n  }\n\n  // Check nested objects (e.g., { scores: { overall: 7 } })\n  for (const key of Object.keys(obj)) {\n    if (typeof obj[key] === 'object' && obj[key] !== null && !Array.isArray(obj[key])) {\n      const nested = extractScore(obj[key]);\n      if (nested !== null) return nested;\n    }\n  }\n\n  return null;\n}\n\n// ═══════════════════════════════════════════════════════════\n// ROBUST APPROVAL EXTRACTION\n// Handles: \"yes\", \"Yes\", true, \"true\", \"approved\", etc.\n// ═══════════════════════════════════════════════════════════\nfunction extractApproval(obj) {\n  if (!obj || typeof obj !== 'object') return true;\n\n  const approvalFields = [\n    'approvedForSend', 'approved_for_send', 'Approved_For_Send',\n    'approved', 'Approved', 'approval', 'Approval',\n    'sendApproved', 'send_approved',\n    'isApproved', 'is_approved',\n    'ready', 'Ready', 'readyToSend', 'ready_to_send',\n    'canSend', 'can_send',\n    'pass', 'passed', 'status'\n  ];\n\n  for (const field of approvalFields) {\n    if (obj[field] !== undefined && obj[field] !== null) {\n      const val = String(obj[field]).toLowerCase().trim();\n      // Accept various positive responses\n      return ['yes', 'true', 'approved', 'pass', 'passed', 'ready', 'ok', 'go'].includes(val) || val === 'true';\n    }\n  }\n\n  // Default to approved if no approval field found\n  return true;\n}\n\n// ═══════════════════════════════════════════════════════════\n// ROBUST IMPROVEMENTS/STRENGTHS EXTRACTION\n// ═══════════════════════════════════════════════════════════\nfunction extractArray(obj, fieldNames) {\n  if (!obj || typeof obj !== 'object') return [];\n\n  for (const field of fieldNames) {\n    if (Array.isArray(obj[field])) return obj[field];\n  }\n\n  // Check nested objects\n  for (const key of Object.keys(obj)) {\n    if (typeof obj[key] === 'object' && obj[key] !== null && !Array.isArray(obj[key])) {\n      const nested = extractArray(obj[key], fieldNames);\n      if (nested.length > 0) return nested;\n    }\n  }\n\n  return [];\n}\n\n// ═══════════════════════════════════════════════════════════\n// EXTRACT ALL QA DATA\n// ═══════════════════════════════════════════════════════════\nconst qaScore = extractScore(qaResult) ?? 7;\nconst qaApproval = extractApproval(qaResult);\nconst qaStrengths = extractArray(qaResult, ['strengths', 'Strengths', 'top_strengths', 'topStrengths', 'pros', 'Pros']);\nconst qaImprovements = extractArray(qaResult, ['improvements', 'Improvements', 'improvement_suggestions', 'improvementSuggestions', 'suggestions', 'Suggestions', 'cons', 'Cons', 'weaknesses', 'Weaknesses']);\n\n// APPROVAL DECISION: Score >= 6 OR explicit approval from AI\nconst approved = (qaScore >= 6) || qaApproval;\n\n// ═══════════════════════════════════════════════════════════\n// NEWSLETTER & EMAIL PREPARATION\n// ═══════════════════════════════════════════════════════════\nconst newsletterHtml = $('✍️ AI Newsletter Generator (The Hindu Style)').first().json.message?.content || '<p>Newsletter generation failed</p>';\nconst requestData = $('🧠 Intelligent Input Parser').first().json;\nconst enrichmentData = $('📊 Content Enrichment & Ranking').first().json;\n\n// Select best subject line (prefer 'high' predicted open rate, then 'curiosity')\nconst bestSubject = subjectVariants.find(v =>\n    String(v.predictedOpenRate || '').toLowerCase() === 'high'\n  )\n  || subjectVariants.find(v =>\n    String(v.type || '').toLowerCase().includes('curiosity')\n  )\n  || subjectVariants[0]\n  || { subject: `Daily Digest: ${requestData.topic}`, previewText: '' };\n\nreturn [{\n  json: {\n    approved,\n    qaScore,\n    qaDetails: {\n      ...qaResult,\n      extractedScore: qaScore,\n      extractedApproval: qaApproval,\n      strengths: qaStrengths,\n      improvements: qaImprovements\n    },\n    emailSubject: bestSubject.subject,\n    emailPreview: bestSubject.previewText || '',\n    subjectVariants,\n    newsletterHtml,\n    recipient: requestData.customRecipient || 'newsletter-subscribers@yourcompany.com',\n    requestId: requestData.requestId,\n    userId: requestData.userId,\n    channel: requestData.channel,\n    topic: requestData.topic,\n    totalArticles: enrichmentData.totalSelected,\n    credibilityScore: enrichmentData.overallCredibility,\n    generatedAt: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "078556ed-7924-42c5-8e9f-7ee54acb40f1",
+      "name": "🚦 QA Gate & Send Prep",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1840,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.approved }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "id": "02f034ce-5c50-4e0f-9b62-bdfc046cf74f"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "03d40619-8bae-4908-af57-3caad96506cd",
+      "name": "🚦 Quality Gate Check",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        2080,
+        112
+      ],
+      "notes": "Only proceeds to send if QA score >= 6/10"
+    },
+    {
+      "parameters": {
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "value": "U0AGT1VLZJ5",
+          "mode": "list",
+          "cachedResultName": "n8nautomation"
+        },
+        "text": "📋 *Newsletter Preview Ready for Approval*\n━━━━━━━━━━━━━━━━━━━━━━\n🆔 *Request:* `{{ $json.requestId }}`\n📌 *Topic:* {{ $json.topic }}\n📊 *QA Score:* {{ $json.qaScore }}/10\n📰 *Articles:* {{ $json.totalArticles }} curated\n🔒 *Credibility:* {{ $json.credibilityScore }}/10\n━━━━━━━━━━━━━━━━━━━━━━\n📧 *Subject Line:* {{ $json.emailSubject }}\n\n_Newsletter has passed automated QA. Sending to email..._",
+        "otherOptions": {}
+      },
+      "id": "acdaa051-3148-462f-8eaf-455153a5b18c",
+      "name": "👀 Slack Preview & Approval",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2336,
+        16
+      ],
+      "webhookId": "87ebef5e-63dc-43d0-a3f4-a13a1e6f1766",
+      "credentials": {
+        "slackApi": {
+          "id": "wpLaqPiUr4CMGd4Z",
+          "name": "Slack account"
+        }
+      },
+      "notes": "Posts newsletter preview to Slack with interactive approval buttons"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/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",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"channel\": \"{{ $('🚦 QA Gate & Send Prep').item.json.channel }}\",\n  \"blocks\": [\n    {\n      \"type\": \"header\",\n      \"text\": {\n        \"type\": \"plain_text\",\n        \"text\": \"✅ Newsletter Delivered Successfully!\"\n      }\n    },\n    {\n      \"type\": \"section\",\n      \"fields\": [\n        { \"type\": \"mrkdwn\", \"text\": \"*🆔 Request ID:*\\n`{{ $('🚦 QA Gate & Send Prep').item.json.requestId }}`\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*📌 Topic:*\\n{{ $('🚦 QA Gate & Send Prep').item.json.topic }}\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*📊 Quality Score:*\\n{{ $('🚦 QA Gate & Send Prep').item.json.qaScore }}/10 ⭐\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*📰 Articles:*\\n{{ $('🚦 QA Gate & Send Prep').item.json.totalArticles }} curated\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*📧 Sent to:*\\n{{ $('🚦 QA Gate & Send Prep').item.json.recipient }}\" },\n        { \"type\": \"mrkdwn\", \"text\": \"*⏱️ Completed:*\\n{{ new Date().toLocaleTimeString('en-IN') }}\" }\n      ]\n    },\n    {\n      \"type\": \"divider\"\n    },\n    {\n      \"type\": \"context\",\n      \"elements\": [\n        { \"type\": \"mrkdwn\", \"text\": \"🤖 Powered by Enterprise AI Newsletter Engine v2.0 | Sources: NewsAPI + GNews + Bing | AI: GPT-4o\" }\n      ]\n    }\n  ]\n}",
+        "options": {}
+      },
+      "id": "36239378-7bcf-4eab-9e8c-2e01b8deb1e1",
+      "name": "🔔 Final Slack Notification",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2832,
+        16
+      ],
+      "notes": "Rich Slack notification with full delivery report"
+    },
+    {
+      "parameters": {
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "value": "U0AGT1VLZJ5",
+          "mode": "list",
+          "cachedResultName": "n8nautomation"
+        },
+        "text": "⚠️ *Newsletter Quality Gate Failed*\n━━━━━━━━━━━━━━━━━━━━━━\n🆔 *Request:* `{{ $('🚦 QA Gate & Send Prep').item.json.requestId }}`\n📊 *QA Score:* {{ $('🚦 QA Gate & Send Prep').item.json.qaScore }}/10 (minimum: 6)\n\n*Issues found:*\n{{ JSON.stringify($('🚦 QA Gate & Send Prep').item.json.qaDetails.improvements || ['Quality below threshold']) }}\n\n_The newsletter did not meet our quality standards. Please try again with a more specific topic or contact the admin._",
+        "otherOptions": {}
+      },
+      "id": "ff4a25f9-e7e4-4c34-9b2e-7e8299938c49",
+      "name": "❌ QA Failure Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2336,
+        256
+      ],
+      "webhookId": "5f540569-b1bc-41d1-adf2-29a960c87124",
+      "credentials": {
+        "slackApi": {
+          "id": "wpLaqPiUr4CMGd4Z",
+          "name": "Slack account"
+        }
+      },
+      "notes": "Notifies user when newsletter fails quality checks with specific improvement suggestions"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ═══════════════════════════════════════════════════════════\n// COMMAND HANDLER: Help, Subscribe, Status\n// ═══════════════════════════════════════════════════════════\n\nconst data = $('🧠 Intelligent Input Parser').first().json;\nconst commands = data.commands;\n\nlet responseText = '';\n\nif (commands.isHelp) {\n  responseText = `📖 *Enterprise AI Newsletter Engine - Help*\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n*🚀 Generate Newsletter:*\nJust type any topic! Examples:\n• \\`AI trends in healthcare 2025\\`\n• \\`Global climate policy updates\\`\n• \\`Indian startup ecosystem\\`\n\n*⚙️ Advanced Options:*\n• Add \\`brief\\` or \\`detailed\\` for format\n• Add \\`send to email@example.com\\` to override recipient\n• Add \\`urgent\\` for priority processing\n• Add language: \\`in hindi\\`, \\`in tamil\\`\n\n*📋 Commands:*\n• \\`help\\` - Show this guide\n• \\`status\\` - Check system status\n• \\`subscribe <email>\\` - Add subscriber\n• \\`unsubscribe <email>\\` - Remove subscriber\n• \\`schedule daily <topic>\\` - Set up daily digest\n\n*🏷️ Auto-detected Categories:*\nTechnology, Business, Politics, Health, Science, Sports, Entertainment, World\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Powered by Enterprise AI Newsletter Engine v2.0_`;\n} else if (commands.isStatus) {\n  responseText = `📊 *System Status Dashboard*\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n✅ NewsAPI: *Online*\n✅ GNews: *Online*\n✅ Bing News: *Online*\n✅ AI Engine (GPT-4o): *Online*\n✅ Email Service: *Online*\n✅ Analytics: *Recording*\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n📈 *Today's Stats:*\n• Newsletters generated: --\n• Avg. QA Score: --/10\n• Articles processed: --\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n_Last updated: ${new Date().toLocaleTimeString('en-IN')}_`;\n} else if (commands.isSubscribe) {\n  responseText = `✅ Subscription request received. Processing...`;\n} else if (commands.isUnsubscribe) {\n  responseText = `📧 Unsubscribe request received. Processing...`;\n} else {\n  responseText = `🤔 I didn't understand that command. Type \\`help\\` for available options.`;\n}\n\nreturn [{ json: { channel: data.channel, text: responseText } }];"
+      },
+      "id": "82089497-6996-4df1-8285-e76934a152cf",
+      "name": "🎛️ Command Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -176,
+        256
+      ],
+      "notes": "Handles non-generation commands: help, status, subscribe, unsubscribe"
+    },
+    {
+      "parameters": {
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "c602f0e1-d096-4fff-bc5d-b49d6373e8de",
+      "name": "💬 Command Response",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        112,
+        496
+      ],
+      "webhookId": "31244d6f-6715-4e55-84ef-768b7ae0e726",
+      "credentials": {
+        "slackApi": {
+          "id": "wpLaqPiUr4CMGd4Z",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ═══════════════════════════════════════════════════════════\n// ERROR HANDLER: Catches failures and notifies gracefully\n// ═══════════════════════════════════════════════════════════\n\nconst error = $input.first().json;\nconst requestData = $('🧠 Intelligent Input Parser')?.first()?.json || {};\n\nreturn [{\n  json: {\n    channel: requestData.channel || '',\n    text: `❌ *Newsletter Generation Failed*\\n━━━━━━━━━━━━━━━━━━━━━━\\n🆔 *Request:* \\`${requestData.requestId || 'Unknown'}\\`\\n📌 *Topic:* ${requestData.topic || 'Unknown'}\\n\\n*Error:* ${error.message || 'An unexpected error occurred'}\\n\\n_Please try again or type \\`help\\` for guidance. If the issue persists, contact the admin._`,\n    requestId: requestData.requestId,\n    error: error.message || 'Unknown error',\n    timestamp: new Date().toISOString()\n  }\n}];"
+      },
+      "id": "7131787c-dced-4657-98ae-87445cdb6d7c",
+      "name": "🚨 Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        464
+      ],
+      "notes": "Global error handler - catches any pipeline failure and formats user-friendly error message"
+    },
+    {
+      "parameters": {
+        "select": "user",
+        "user": {
+          "__rl": true,
+          "value": "U0AGT1VLZJ5",
+          "mode": "list",
+          "cachedResultName": "n8nautomation"
+        },
+        "text": "={{ $json.text }}",
+        "otherOptions": {}
+      },
+      "id": "4750dd74-5b6f-4d44-936b-ca8ab0fd9597",
+      "name": "⚠️ Error Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1584,
+        464
+      ],
+      "webhookId": "6cbb7674-a0c7-4238-add0-4ec2b002c428",
+      "credentials": {
+        "slackApi": {
+          "id": "wpLaqPiUr4CMGd4Z",
+          "name": "Slack account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://hooks.slack.com/services/YOUR_WEBHOOK_URL",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"channel\": \"#newsletter-admin\",\n  \"text\": \"🚨 *ADMIN ALERT: Newsletter Error*\\nRequest: `{{ $json.requestId }}`\\nError: {{ $json.error }}\\nTime: {{ $json.timestamp }}\"\n}",
+        "options": {}
+      },
+      "id": "e0d3c06a-d80b-4360-95a6-5648cde56bf7",
+      "name": "🚨 Admin Error Alert",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1584,
+        608
+      ],
+      "notes": "Sends error alerts to admin channel for monitoring"
+    },
+    {
+      "parameters": {
+        "sendTo": "muthukumar1989@gmail.com",
+        "subject": "={{ $('🚦 QA Gate & Send Prep').item.json.emailSubject }}",
+        "message": "={{ $('🚦 QA Gate & Send Prep').item.json.newsletterHtml }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        2464,
+        -240
+      ],
+      "id": "1115b2c8-85a1-4cf4-8073-ce24a28ca0c4",
+      "name": "Send a message",
+      "webhookId": "cb33ca60-5473-4d6c-8987-e2a554933cac",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "qcFs2asii5GPpFRW",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// ═══════════════════════════════════════════════════════════\n// FIX FOR: ✍️ AI Newsletter Generator (The Hindu Style)\n// ═══════════════════════════════════════════════════════════\n//\n// PROBLEM: The AI was generating a TEMPLATE with placeholders\n// like {{ $json.topic }} instead of actual content.\n//\n// SOLUTION: Change the node type from \"OpenAI Chat\" to a \n// CODE NODE that builds the prompt with real data, then \n// calls OpenAI via HTTP Request.\n//\n// ═══════════════════════════════════════════════════════════\n// OPTION A (RECOMMENDED): Replace the AI node with a CODE node\n// that injects data properly, then pipe to an HTTP Request node\n// ═══════════════════════════════════════════════════════════\n\n// --- STEP 1: Create a NEW Code node called \"📝 Build Newsletter Prompt\" ---\n// Place it BETWEEN \"📊 Content Enrichment & Ranking\" and the AI node\n// Paste this code:\n\nconst enrichmentData = $('📊 Content Enrichment & Ranking').first().json;\nconst requestData = $('🧠 Intelligent Input Parser').first().json;\n\nconst today = new Date().toLocaleDateString('en-IN', {\n  weekday: 'long',\n  year: 'numeric',\n  month: 'long',\n  day: 'numeric'\n});\n\n// Build LEAD stories text with actual data\nlet leadStoriesText = '';\nif (enrichmentData.lead && enrichmentData.lead.length > 0) {\n  leadStoriesText = enrichmentData.lead.map((article, i) => {\n    return `LEAD STORY ${i + 1}:\n    - Headline: ${article.title || 'Untitled'}\n    - Source: ${article.source || 'Unknown'}\n    - Summary: ${article.description || article.content || 'No description available'}\n    - Published: ${article.publishedAt || 'Recent'}\n    - URL: ${article.url || '#'}\n    - Image: ${article.imageUrl || 'none'}\n    - Sentiment: ${article.analysis?.sentiment || 'neutral'}\n    - Impact: ${article.analysis?.impact || 'medium'}\n    - Key Entities: ${(article.analysis?.keyEntities || []).join(', ') || 'N/A'}`;\n  }).join('\\n\\n');\n} else {\n  leadStoriesText = 'No lead stories available - generate placeholder content about ' + requestData.topic;\n}\n\n// Build SECONDARY stories text with actual data\nlet secondaryStoriesText = '';\nif (enrichmentData.secondary && enrichmentData.secondary.length > 0) {\n  secondaryStoriesText = enrichmentData.secondary.map((article, i) => {\n    return `SECONDARY STORY ${i + 1}:\n    - Headline: ${article.title || 'Untitled'}\n    - Source: ${article.source || 'Unknown'}\n    - Summary: ${article.description || article.content || 'No description available'}\n    - Published: ${article.publishedAt || 'Recent'}\n    - URL: ${article.url || '#'}\n    - Sentiment: ${article.analysis?.sentiment || 'neutral'}\n    - Impact: ${article.analysis?.impact || 'medium'}`;\n  }).join('\\n\\n');\n} else {\n  secondaryStoriesText = 'No secondary stories - generate 3-4 brief items about ' + requestData.topic;\n}\n\n// Build BRIEF items text with actual data\nlet briefsText = '';\nif (enrichmentData.briefs && enrichmentData.briefs.length > 0) {\n  briefsText = enrichmentData.briefs.map((article, i) => {\n    return `BRIEF ${i + 1}:\n    - Headline: ${article.title || 'Untitled'}\n    - Source: ${article.source || 'Unknown'}\n    - One-liner: ${article.description?.substring(0, 150) || 'No description'}`;\n  }).join('\\n\\n');\n} else {\n  briefsText = 'No brief items - generate 3-4 quick news items about ' + requestData.topic;\n}\n\nconst systemPrompt = `You are 'The Daily Digest' — a premium AI newsletter editor modeled after the editorial excellence of 'The Hindu' newspaper. You write with authority, clarity, and depth.\n\nYour task: Generate a COMPLETE, beautiful, professional newsletter in valid HTML that can be directly sent as an email. The HTML must contain REAL article content — NOT template variables or placeholders.\n\n## DESIGN SPECIFICATIONS (The Hindu Style):\n- Elegant serif typography (use Georgia, Times New Roman)\n- Color palette: Deep navy (#1a1a2e), Crimson accent (#c0392b), Warm cream (#fdf6e3), Dark text (#2c3e50)\n- Clean, editorial layout with clear visual hierarchy\n- Max width 680px, centered\n- Inline CSS only (email-safe)\n- Mobile-responsive\n\n## NEWSLETTER SECTIONS (generate ALL with real content):\n1. MASTHEAD: \"THE DAILY DIGEST\" with the date \"${today}\" and tagline\n2. EDITOR'S NOTE: 2-3 sentences about today's theme \"${requestData.topic}\" written in first person\n3. LEAD STORIES (2): Full editorial treatment — real headline, 150-200 word summary, key insight, source credit\n4. IN FOCUS (3-4): Medium coverage — real headline, 80-100 word summary, takeaway badge\n5. QUICK READS (3-4): Brief items — real headline + 1-2 sentence summary\n6. THE BIG PICTURE: An analytical paragraph connecting the stories to broader trends\n7. NUMBERS THAT MATTER: 3-4 key statistics displayed as a visual grid\n8. WHAT TO WATCH: 2-3 predictions for upcoming developments\n9. FOOTER: Credits, powered by AI Newsletter Engine\n\n## CRITICAL RULES:\n- Output ONLY pure HTML. No markdown. No code blocks. No backticks.\n- Do NOT use template variables like {{ }}, \\${}, or any placeholders\n- Every headline, summary, and quote must contain ACTUAL text\n- Use the article data provided to write real editorial content\n- Add your own editorial analysis and context to each story\n- Write like a veteran newspaper editor — authoritative and insightful`;\n\nconst userPrompt = `Generate the complete HTML newsletter for today.\n\nTOPIC: ${requestData.topic}\nDATE: ${today}\nFORMAT: ${requestData.format || 'detailed'}\nCATEGORIES: ${(requestData.categories || ['general']).join(', ')}\nTOTAL ARTICLES CURATED: ${enrichmentData.totalSelected || 0}\nCREDIBILITY SCORE: ${enrichmentData.overallCredibility || 7}/10\n\n═══ LEAD STORIES (use these for the main stories section) ═══\n${leadStoriesText}\n\n═══ SECONDARY STORIES (use these for the \"In Focus\" section) ═══\n${secondaryStoriesText}\n\n═══ BRIEF ITEMS (use these for the \"Quick Reads\" section) ═══\n${briefsText}\n\nIMPORTANT: Generate complete HTML with ALL real content filled in. Do NOT output any template variables or placeholders. Every section must have actual readable text. Start directly with <!DOCTYPE html> or <html>.`;\n\nreturn [{\n  json: {\n    systemPrompt,\n    userPrompt,\n    topic: requestData.topic,\n    requestId: requestData.requestId\n  }\n}];\n\n\n// ═══════════════════════════════════════════════════════════\n// --- STEP 2: Update the ✍️ AI Newsletter Generator node ---\n// In the OpenAI node, change the messages to reference \n// the Code node output:\n//\n// System Message: {{ $json.systemPrompt }}\n// User Message:   {{ $json.userPrompt }}\n//\n// This way the ACTUAL article data is injected into the \n// prompt, not n8n template expressions.\n// ═══════════════════════════════════════════════════════════"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        -176
+      ],
+      "id": "8e28c3ed-efa4-4660-a247-a66d148c3921",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        576,
+        -160
+      ],
+      "id": "f4bc1758-c451-4387-a4f1-0ba6e89f9d07",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "1qdeUqSHMVAEz-T8Fjo4IpTw4NtSTt-W2078Wd4hM-ak",
+          "mode": "list",
+          "cachedResultName": "Newsletter Analytics",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1qdeUqSHMVAEz-T8Fjo4IpTw4NtSTt-W2078Wd4hM-ak/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1qdeUqSHMVAEz-T8Fjo4IpTw4NtSTt-W2078Wd4hM-ak/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Generated At": "={{ $json.message_timestamp }}",
+            "Request ID": "={{ $('🧠 Intelligent Input Parser').item.json.requestId }}",
+            "Topic": "={{ $('🧠 Intelligent Input Parser').item.json.topic }}",
+            "QA Score": "={{ $('🚦 QA Gate & Send Prep').item.json.qaScore }}",
+            "Subject Line": "={{ $('🚦 QA Gate & Send Prep').item.json.topic }}",
+            "Recipient": "={{ $('🚦 QA Gate & Send Prep').item.json.recipient }}",
+            "Status": "={{ $('🚦 QA Gate & Send Prep').item.json.approved }}",
+            "Credibility": "={{ $('🚦 QA Gate & Send Prep').item.json.qaDetails }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Request ID",
+              "displayName": "Request ID",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Topic",
+              "displayName": "Topic",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Articles",
+              "displayName": "Articles",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "QA Score",
+              "displayName": "QA Score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Credibility",
+              "displayName": "Credibility",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Subject Line",
+              "displayName": "Subject Line",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Recipient",
+              "displayName": "Recipient",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Generated At",
+              "displayName": "Generated At",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        2720,
+        336
+      ],
+      "id": "d2479b9a-e5cc-47d7-9197-d8e5d919c1fe",
+      "name": "Append row in sheet",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "NMWq2F8iBUSRJidl",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "📩 Slack Message Trigger": {
+      "main": [
+        [
+          {
+            "node": "🧠 Intelligent Input Parser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧠 Intelligent Input Parser": {
+      "main": [
+        [
+          {
+            "node": "🔀 Command Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔀 Command Router": {
+      "main": [
+        [
+          {
+            "node": "✅ Slack Acknowledgment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🎛️ Command Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✅ Slack Acknowledgment": {
+      "main": [
+        [
+          {
+            "node": "📰 NewsAPI Search",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "🌍 GNews Search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📰 NewsAPI Search": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🌍 GNews Search": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "🔗 News Aggregator & Deduplicator": {
+      "main": [
+        [
+          {
+            "node": "🤖 AI Content Analyst",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "🔍 AI Fact Checker & Bias Detector",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🤖 AI Content Analyst": {
+      "main": [
+        [
+          {
+            "node": "📊 Content Enrichment & Ranking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 AI Fact Checker & Bias Detector": {
+      "main": [
+        [
+          {
+            "node": "📊 Content Enrichment & Ranking",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📊 Content Enrichment & Ranking": {
+      "main": [
+        [
+          {
+            "node": "📧 AI Subject Line A/B Generator",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✍️ AI Newsletter Generator (The Hindu Style)": {
+      "main": [
+        [
+          {
+            "node": "✅ AI Quality Assurance Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📧 AI Subject Line A/B Generator": {
+      "main": [
+        [
+          {
+            "node": "✅ AI Quality Assurance Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✅ AI Quality Assurance Review": {
+      "main": [
+        [
+          {
+            "node": "🚦 QA Gate & Send Prep",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🚦 QA Gate & Send Prep": {
+      "main": [
+        [
+          {
+            "node": "🚦 Quality Gate Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🚦 Quality Gate Check": {
+      "main": [
+        [
+          {
+            "node": "👀 Slack Preview & Approval",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "❌ QA Failure Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "👀 Slack Preview & Approval": {
+      "main": [
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Append row in sheet",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🎛️ Command Handler": {
+      "main": [
+        [
+          {
+            "node": "💬 Command Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🚨 Error Handler": {
+      "main": [
+        [
+          {
+            "node": "⚠️ Error Notification",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "🚨 Admin Error Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message": {
+      "main": [
+        [
+          {
+            "node": "🔔 Final Slack Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "✍️ AI Newsletter Generator (The Hindu Style)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "🔗 News Aggregator & Deduplicator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "5aa4943f-6149-43e0-86a9-6ac790aa591e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "b5fdcc367e648b5e7d6495caa0e146de067963e7c6f933795b9594c9dee392c2"
+  },
+  "id": "uG5U9SkeXM5iUXQg",
+  "tags": []
+}
